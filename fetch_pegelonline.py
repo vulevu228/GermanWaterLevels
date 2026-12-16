@@ -35,6 +35,7 @@ from pathlib import Path #all filesystem paths — / joining, .rglob, .stem, .re
 from urllib.parse import unquote_plus, urljoin, urlparse 
 
 import pandas as pd # the dataframe, pd.concat, pd.to_datetime, .drop_duplicates, .to_parquet
+from pandas.api.types import union_categoricals # one shared category set before pd.concat
 import requests # session, .get, .raise_for_status, exceptions
 
 # Level 0 of the tree. Everything deeper is discovered by following links.
@@ -311,6 +312,12 @@ def build():
     done = set()
     if WASSERSTAND_PARQUET.exists():
         prev = pd.read_parquet(WASSERSTAND_PARQUET)
+        # read_parquet returns the text columns as full Arrow strings; sorting ~30M
+        # of those needs one huge block per column (ArrowMemoryError 2026-12-11/-16).
+        # As 'category' they are small int codes, like the freshly parsed rows.
+        for c in CAT_COLS:
+            if c in prev.columns:
+                prev[c] = prev[c].astype("category")
         if "src_day" in prev.columns:
             old = prev
             done = set(zip(prev["pegel_uuid"], prev["src_day"]))
@@ -358,6 +365,14 @@ def build():
     parts = [p for p in (old, fresh) if p is not None and not p.empty]
     if not parts:
         sys.exit("nothing to do")
+    # pd.concat turns categoricals with different category sets into plain object
+    # text (the memory blow-up again), so give every part the same sorted set first.
+    # Sorted categories also keep sort_values alphabetical below.
+    if len(parts) > 1:
+        for c in CAT_COLS:
+            cats = union_categoricals([p[c] for p in parts], sort_categories=True).categories
+            for p in parts:
+                p[c] = p[c].cat.set_categories(cats)
     big = pd.concat(parts, ignore_index=True) if len(parts) > 1 else parts[0]
 
     # Null out physically impossible readings (error codes / wrong datum). The
