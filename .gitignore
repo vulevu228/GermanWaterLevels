@@ -34,3 +34,4 @@ Thumbs.db
 **/.pbi/cache.abf
 **/.pbi/localSettings.json
 **/.pbi/editorSettings.json
+*.bak
